@@ -1,0 +1,19 @@
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Python
+__pycache__/
+*.pyc
+venv/
+
+# Secrets
+.env
+
+# Generated icon assets (keep .icns only)
+Autofatture.iconset/
+icon.png
+
+# macOS
+.DS_Store

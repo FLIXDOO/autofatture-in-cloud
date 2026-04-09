@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Autofatture</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f5f5f5; color: #333; padding: 2rem;
+        }
+        .container { max-width: 900px; margin: 0 auto; }
+        h1 { margin-bottom: 0.3rem; font-size: 1.8rem; }
+        .subtitle { color: #888; font-size: 0.85rem; margin-bottom: 1.5rem; }
+
+        /* Drop zone */
+        .drop-zone {
+            border: 3px dashed #ccc; border-radius: 12px; padding: 2.5rem 2rem;
+            text-align: center; cursor: pointer; transition: all 0.2s;
+            background: #fff; margin-bottom: 1.2rem;
+        }
+        .drop-zone:hover, .drop-zone.dragover { border-color: #4a90d9; background: #eef4fb; }
+        .drop-zone p { font-size: 1.05rem; color: #666; }
+        .drop-zone .icon { font-size: 2.2rem; margin-bottom: 0.4rem; }
+        .drop-zone input { display: none; }
+
+        /* Toolbar */
+        .toolbar { display: flex; gap: 0.8rem; align-items: center; margin-bottom: 1.2rem; flex-wrap: wrap; }
+        .btn {
+            padding: 0.6rem 1.2rem; border: none; border-radius: 8px; font-size: 0.88rem;
+            cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem;
+            font-family: inherit; transition: background 0.15s; text-decoration: none;
+        }
+        .btn-primary { background: #4a90d9; color: #fff; }
+        .btn-primary:hover { background: #3a7bc8; }
+        .btn-secondary { background: #e0e0e0; color: #333; }
+        .btn-secondary:hover { background: #d0d0d0; }
+        .btn-sm { padding: 0.4rem 0.8rem; font-size: 0.8rem; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        select.toolbar-select {
+            padding: 0.6rem 0.8rem; border: 1px solid #ccc; border-radius: 8px;
+            font-size: 0.88rem; font-family: inherit; background: #fff; min-width: 180px;
+        }
+        .toolbar-spacer { flex: 1; }
+
+        /* Queue stats */
+        .queue-stats { display: flex; gap: 1.2rem; margin-bottom: 1rem; font-size: 0.82rem; color: #666; }
+        .queue-stats .stat { display: flex; align-items: center; gap: 0.3rem; }
+        .stat-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+        .stat-dot.queued { background: #bbb; }
+        .stat-dot.processing { background: #ff9800; }
+        .stat-dot.done { background: #4caf50; }
+        .stat-dot.error { background: #f44336; }
+
+        /* Progress */
+        .progress-bar-wrap { height: 4px; background: #e0e0e0; border-radius: 2px; margin-bottom: 1.2rem; overflow: hidden; display: none; }
+        .progress-bar-wrap.active { display: block; }
+        .progress-bar { height: 100%; background: #4a90d9; border-radius: 2px; transition: width 0.3s; width: 0%; }
+
+        /* Section headers */
+        .section-header {
+            display: flex; align-items: center; gap: 0.8rem;
+            margin-top: 2rem; margin-bottom: 0.8rem; padding-bottom: 0.5rem;
+            border-bottom: 2px solid #e0e0e0;
+        }
+        .section-header h2 { font-size: 1.15rem; }
+        .section-header .badge {
+            background: #4a90d9; color: #fff; font-size: 0.72rem; font-weight: 600;
+            padding: 0.15rem 0.55rem; border-radius: 10px;
+        }
+
+        /* Results */
+        .results { display: flex; flex-direction: column; gap: 0.8rem; }
+
+        /* Card */
+        .card {
+            background: #fff; border-radius: 8px; padding: 0.9rem 1.1rem;
+            border-left: 4px solid #ccc; box-shadow: 0 1px 3px rgba(0,0,0,0.06); transition: border-color 0.3s;
+        }
+        .card.success { border-left-color: #4caf50; }
+        .card.error { border-left-color: #f44336; }
+        .card.processing { border-left-color: #ff9800; }
+        .card.queued { border-left-color: #bbb; opacity: 0.7; }
+        .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem; }
+        .card-header .filename {
+            font-weight: 600; font-size: 0.9rem; white-space: nowrap;
+            overflow: hidden; text-overflow: ellipsis; max-width: 550px;
+        }
+        .card-header .status {
+            font-size: 0.78rem; padding: 0.15rem 0.55rem; border-radius: 4px; font-weight: 500; white-space: nowrap;
+        }
+        .status-queued { background: #f0f0f0; color: #888; }
+        .status-ok { background: #e8f5e9; color: #2e7d32; }
+        .status-err { background: #ffebee; color: #c62828; }
+        .status-loading { background: #fff3e0; color: #e65100; }
+        .card-details { font-size: 0.85rem; color: #555; }
+        .card-details p { margin: 0.15rem 0; }
+
+        /* ZIP progress modal */
+        .zip-overlay {
+            display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.45);
+            z-index: 100; align-items: center; justify-content: center;
+        }
+        .zip-overlay.active { display: flex; }
+        .zip-modal {
+            background: #fff; border-radius: 12px; padding: 1.5rem 2rem; width: 500px;
+            max-width: 90vw; box-shadow: 0 8px 30px rgba(0,0,0,0.15);
+        }
+        .zip-modal h3 { margin-bottom: 1rem; font-size: 1.1rem; }
+        .zip-progress-bar-wrap {
+            height: 8px; background: #e0e0e0; border-radius: 4px;
+            overflow: hidden; margin-bottom: 0.8rem;
+        }
+        .zip-progress-bar {
+            height: 100%; background: #4a90d9; border-radius: 4px;
+            transition: width 0.3s; width: 0%;
+        }
+        .zip-progress-bar.done { background: #4caf50; }
+        .zip-progress-bar.error { background: #f44336; }
+        .zip-status { font-size: 0.85rem; color: #555; margin-bottom: 0.5rem; }
+        .zip-log {
+            background: #1e1e2e; border-radius: 8px; padding: 0.7rem 0.9rem;
+            max-height: 200px; overflow-y: auto;
+            font-family: "SF Mono", "Fira Code", monospace; font-size: 0.73rem; line-height: 1.6;
+        }
+        .zip-log-entry { color: #89b4fa; }
+        .zip-log-entry.done { color: #a6e3a1; }
+        .zip-log-entry.error { color: #f38ba8; }
+        .zip-log-entry.download { color: #fab387; }
+        .zip-actions { margin-top: 1rem; display: flex; gap: 0.6rem; justify-content: flex-end; }
+
+        /* History table */
+        .history-wrap { margin-top: 0.5rem; }
+        .history-table {
+            width: 100%; border-collapse: collapse; font-size: 0.82rem; background: #fff;
+            border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+        }
+        .history-table th {
+            background: #f8f8f8; text-align: left; padding: 0.6rem 0.8rem;
+            font-weight: 600; font-size: 0.78rem; color: #666; border-bottom: 2px solid #eee;
+        }
+        .history-table td {
+            padding: 0.55rem 0.8rem; border-bottom: 1px solid #f0f0f0;
+        }
+        .history-table tr:last-child td { border-bottom: none; }
+        .history-table tr:hover td { background: #fafafa; }
+        .history-table .amount { text-align: right; font-family: "SF Mono", monospace; font-size: 0.8rem; }
+        .history-table .tipo {
+            font-size: 0.7rem; background: #eef4fb; color: #4a90d9;
+            padding: 0.1rem 0.4rem; border-radius: 3px; font-weight: 600;
+        }
+        .history-table a { color: #4a90d9; text-decoration: none; }
+        .history-table a:hover { text-decoration: underline; }
+        .totals-row td { font-weight: 700; background: #f8f8f8 !important; border-top: 2px solid #e0e0e0; }
+        .history-loading { text-align: center; padding: 2rem; color: #999; font-size: 0.9rem; }
+        .history-empty { text-align: center; padding: 2rem; color: #aaa; font-size: 0.9rem; }
+        .attach-icon { font-size: 0.75rem; }
+
+        /* Log panel */
+        .log-panel {
+            margin-top: 0.7rem; background: #1e1e2e; border-radius: 8px; padding: 0.7rem 0.9rem;
+            max-height: 300px; overflow-y: auto;
+            font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace; font-size: 0.75rem; line-height: 1.55;
+        }
+        .log-panel.collapsed { display: none; }
+        .log-entry { display: flex; gap: 0.4rem; align-items: flex-start; }
+        .log-time { color: #666; flex-shrink: 0; min-width: 65px; }
+        .log-icon { flex-shrink: 0; width: 16px; text-align: center; }
+        .log-msg { color: #cdd6f4; word-break: break-word; }
+        .log-msg.info { color: #89b4fa; }
+        .log-msg.success { color: #a6e3a1; }
+        .log-msg.warn { color: #f9e2af; }
+        .log-msg.error { color: #f38ba8; }
+        .log-msg.tool { color: #cba6f7; }
+        .log-msg.ai { color: #74c7ec; }
+        .log-msg.curl { color: #fab387; }
+        .log-data { color: #585b70; font-size: 0.7rem; margin-left: 86px; margin-bottom: 0.15rem; }
+
+        .curl-block {
+            position: relative; background: #11111b; border: 1px solid #313244; border-radius: 6px;
+            padding: 0.5rem 0.7rem 0.5rem 0.7rem; padding-right: 2.5rem; margin: 0.2rem 0 0.4rem 86px;
+            font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace;
+            font-size: 0.7rem; line-height: 1.45; color: #fab387;
+            white-space: pre-wrap; word-break: break-all; overflow-x: auto;
+        }
+        .curl-copy-btn {
+            position: absolute; top: 3px; right: 3px; background: #313244; color: #cdd6f4;
+            border: none; border-radius: 4px; padding: 2px 7px; font-size: 0.65rem; cursor: pointer; font-family: inherit;
+        }
+        .curl-copy-btn:hover { background: #45475a; }
+        .curl-copy-btn.copied { background: #a6e3a1; color: #1e1e2e; }
+
+        .toggle-btn {
+            font-size: 0.78rem; color: #4a90d9; cursor: pointer; margin-top: 0.4rem;
+            display: inline-block; background: none; border: none; padding: 0; font-family: inherit;
+        }
+        .toggle-btn:hover { text-decoration: underline; }
+        .json-preview {
+            display: none; margin-top: 0.4rem; background: #f8f8f8; padding: 0.7rem;
+            border-radius: 6px; font-family: monospace; font-size: 0.73rem;
+            max-height: 250px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+        }
+        .json-preview.open { display: block; }
+
+        .spinner {
+            display: inline-block; width: 12px; height: 12px;
+            border: 2px solid #e65100; border-top-color: transparent;
+            border-radius: 50%; animation: spin 0.8s linear infinite;
+            vertical-align: middle; margin-right: 0.2rem;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.7; } }
+        .card.processing .status-loading { animation: pulse 1.5s infinite; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Autofatture</h1>
+        <p class="subtitle">Trascina una o piu fatture PDF per generare le autofatture</p>
+
+        <div class="drop-zone" id="dropZone">
+            <div class="icon">PDF</div>
+            <p>Trascina qui i PDF oppure clicca per selezionare</p>
+            <input type="file" id="fileInput" accept=".pdf" multiple>
+        </div>
+
+        <div class="queue-stats" id="queueStats" style="display:none;">
+            <div class="stat"><span class="stat-dot queued"></span> In coda: <strong id="statQueued">0</strong></div>
+            <div class="stat"><span class="stat-dot processing"></span> In corso: <strong id="statProcessing">0</strong></div>
+            <div class="stat"><span class="stat-dot done"></span> Completate: <strong id="statDone">0</strong></div>
+            <div class="stat"><span class="stat-dot error"></span> Errori: <strong id="statErrors">0</strong></div>
+        </div>
+
+        <div class="progress-bar-wrap" id="progressWrap">
+            <div class="progress-bar" id="progressBar"></div>
+        </div>
+
+        <div class="results" id="results"></div>
+
+        <!-- History / Riepilogo section -->
+        <div class="section-header">
+            <h2>Riepilogo</h2>
+            <select id="monthSelect" class="toolbar-select">
+                <option value="">Caricamento...</option>
+            </select>
+            <button class="btn btn-secondary btn-sm" onclick="loadHistory()" title="Aggiorna">Refresh</button>
+            <span class="toolbar-spacer"></span>
+            <button class="btn btn-primary btn-sm" onclick="downloadZip()">Scarica ZIP</button>
+            <button class="btn btn-secondary btn-sm" id="btnClearDone" onclick="clearDone()" style="display:none;">Pulisci coda</button>
+        </div>
+
+        <div class="history-wrap" id="historyWrap">
+            <div class="history-loading">Seleziona un mese per vedere il riepilogo</div>
+        </div>
+    </div>
+
+    <!-- ZIP progress modal -->
+    <div class="zip-overlay" id="zipOverlay">
+        <div class="zip-modal">
+            <h3 id="zipTitle">Preparazione ZIP...</h3>
+            <div class="zip-progress-bar-wrap">
+                <div class="zip-progress-bar" id="zipProgressBar"></div>
+            </div>
+            <div class="zip-status" id="zipStatus">Avvio...</div>
+            <div class="zip-log" id="zipLog"></div>
+            <div class="zip-actions" id="zipActions" style="display:none;">
+                <button class="btn btn-secondary btn-sm" onclick="closeZipModal()">Chiudi</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const resultsEl = document.getElementById('results');
+        const historyWrap = document.getElementById('historyWrap');
+        const monthSelect = document.getElementById('monthSelect');
+
+        const LOG_ICONS = { info:'\u2139\uFE0F', success:'\u2705', warn:'\u26A0\uFE0F', error:'\u274C', tool:'\uD83D\uDD27', ai:'\uD83E\uDD16', curl:'\uD83D\uDCCB' };
+        const MONTH_NAMES = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
+
+        // ============ QUEUE SYSTEM ============
+        const fileQueue = [];
+        let isProcessing = false;
+
+        function addToQueue(files) {
+            for (const file of files) {
+                if (!file.name.toLowerCase().endsWith('.pdf')) continue;
+                const item = { id: 'q-' + Date.now() + '-' + Math.random().toString(36).slice(2,7), file, status: 'queued', cardEl: null };
+                fileQueue.push(item);
+                createQueueCard(item);
+            }
+            updateStats();
+            processNext();
+        }
+
+        function createQueueCard(item) {
+            const card = document.createElement('div');
+            card.className = 'card queued'; card.id = item.id;
+            card.innerHTML = `<div class="card-header"><span class="filename">${esc(item.file.name)}</span><span class="status status-queued">In coda</span></div><div class="card-details"><p>In attesa di elaborazione...</p></div>`;
+            resultsEl.appendChild(card);
+            item.cardEl = card;
+        }
+
+        async function processNext() {
+            if (isProcessing) return;
+            const next = fileQueue.find(q => q.status === 'queued');
+            if (!next) { isProcessing = false; updateStats(); return; }
+            isProcessing = true;
+            next.status = 'processing';
+            updateCardProcessing(next);
+            updateStats();
+            try {
+                const fd = new FormData(); fd.append('file', next.file);
+                const resp = await fetch('/upload', { method: 'POST', body: fd });
+                const data = await resp.json();
+                if (data.success) { next.status = 'done'; next.result = data; updateCardSuccess(next, data); loadMonths(); loadHistory(); }
+                else { next.status = 'error'; next.error = data; updateCardError(next, data); }
+            } catch (err) {
+                next.status = 'error'; next.error = { error: err.message, step: 'network' }; updateCardError(next, next.error);
+            }
+            isProcessing = false; updateStats(); processNext();
+        }
+
+        function updateCardProcessing(item) {
+            const c = item.cardEl; c.className = 'card processing';
+            c.innerHTML = `<div class="card-header"><span class="filename">${esc(item.file.name)}</span><span class="status status-loading"><span class="spinner"></span> Elaborazione...</span></div><div class="card-details"><p>Analisi e generazione in corso...</p></div><div class="log-panel" id="${item.id}-logs"><div class="log-entry"><span class="log-time">${timeNow()}</span><span class="log-icon">\uD83D\uDCE4</span><span class="log-msg info">Invio del file al server...</span></div></div>`;
+            c.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        function updateCardSuccess(item, data) {
+            const c = item.cardEl; c.className = 'card success';
+            const logsHtml = data.logs ? renderLogs(data.logs) : '';
+            c.innerHTML = `<div class="card-header"><span class="filename">${esc(item.file.name)}</span><span class="status status-ok">Completato</span></div>
+            <div class="card-details">
+                <p><strong>ID:</strong> ${data.invoice_id} &nbsp;|&nbsp; <strong>Num:</strong> ${data.numeration} &nbsp;|&nbsp; <strong>Data:</strong> ${data.date}</p>
+                <p><strong>Allegato:</strong> ${data.attached ? 'Si' : 'No'}</p>
+                <button class="toggle-btn" onclick="togglePanel('${item.id}-json',this,'JSON')">Mostra JSON</button>&nbsp;
+                <button class="toggle-btn" onclick="togglePanel('${item.id}-logs',this,'Log')">Mostra log</button>
+                <div class="json-preview" id="${item.id}-json">${esc(JSON.stringify(data.autofattura, null, 2))}</div>
+            </div><div class="log-panel collapsed" id="${item.id}-logs">${logsHtml}</div>`;
+        }
+
+        function updateCardError(item, data) {
+            const c = item.cardEl; c.className = 'card error';
+            const logsHtml = data.logs ? renderLogs(data.logs) : '';
+            const hasLogs = data.logs && data.logs.length > 0;
+            c.innerHTML = `<div class="card-header"><span class="filename">${esc(item.file.name)}</span><span class="status status-err">Errore</span></div>
+            <div class="card-details"><p><strong>Step:</strong> ${data.step||'?'} — ${esc(data.error||'Errore sconosciuto')}</p>
+            ${hasLogs ? `<button class="toggle-btn" onclick="togglePanel('${item.id}-logs',this,'Log')">Mostra log</button>` : ''}</div>
+            <div class="log-panel ${hasLogs?'':'collapsed'}" id="${item.id}-logs">${logsHtml}</div>`;
+        }
+
+        function updateStats() {
+            const c = { queued:0, processing:0, done:0, error:0 };
+            fileQueue.forEach(q => c[q.status]++);
+            const total = fileQueue.length;
+            document.getElementById('statQueued').textContent = c.queued;
+            document.getElementById('statProcessing').textContent = c.processing;
+            document.getElementById('statDone').textContent = c.done;
+            document.getElementById('statErrors').textContent = c.error;
+            document.getElementById('queueStats').style.display = total > 0 ? 'flex' : 'none';
+            const pw = document.getElementById('progressWrap'), pb = document.getElementById('progressBar');
+            if (total > 0 && (c.queued > 0 || c.processing > 0)) { pw.classList.add('active'); pb.style.width = Math.round(((c.done+c.error)/total)*100)+'%'; }
+            else if (total > 0) { pb.style.width = '100%'; setTimeout(() => pw.classList.remove('active'), 1500); }
+            document.getElementById('btnClearDone').style.display = c.done > 0 ? '' : 'none';
+        }
+
+        function clearDone() {
+            fileQueue.filter(q => q.status==='done').forEach(q => q.cardEl.remove());
+            fileQueue.splice(0, fileQueue.length, ...fileQueue.filter(q => q.status!=='done'));
+            updateStats();
+        }
+
+        // ============ DRAG & DROP ============
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragenter', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+        dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+        dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('dragover'); addToQueue(e.dataTransfer.files); });
+        fileInput.addEventListener('change', () => { addToQueue(fileInput.files); fileInput.value = ''; });
+
+        // ============ HISTORY / RIEPILOGO ============
+        monthSelect.addEventListener('change', () => loadHistory());
+
+        async function loadHistory() {
+            const month = monthSelect.value;
+            if (!month) { historyWrap.innerHTML = '<div class="history-empty">Seleziona un mese per vedere il riepilogo</div>'; return; }
+            historyWrap.innerHTML = '<div class="history-loading"><span class="spinner"></span> Caricamento...</div>';
+            try {
+                const resp = await fetch(`/invoices?month=${month}`);
+                const data = await resp.json();
+                if (!data.success) { historyWrap.innerHTML = `<div class="history-empty">Errore: ${esc(data.error)}</div>`; return; }
+                if (data.count === 0) { historyWrap.innerHTML = '<div class="history-empty">Nessuna autofattura per questo mese</div>'; return; }
+                renderHistory(data.invoices, data.totals, data.count);
+            } catch (err) {
+                historyWrap.innerHTML = `<div class="history-empty">Errore: ${esc(err.message)}</div>`;
+            }
+        }
+
+        function renderHistory(invoices, totals, count) {
+            const [y, mm] = monthSelect.value.split('-');
+            const monthLabel = `${MONTH_NAMES[parseInt(mm)-1]} ${y}`;
+            let html = `<table class="history-table">
+                <thead><tr>
+                    <th>Num</th><th>Data</th><th>Fornitore</th><th>Tipo</th>
+                    <th class="amount">Netto</th><th class="amount">IVA</th><th class="amount">Totale</th><th></th>
+                </tr></thead><tbody>`;
+            invoices.forEach(inv => {
+                html += `<tr>
+                    <td><a href="${inv.url}" target="_blank">${esc(inv.number)}</a></td>
+                    <td>${inv.date}</td>
+                    <td>${esc(inv.entity_name)}${inv.entity_country ? ` <small style="color:#999">(${esc(inv.entity_country)})</small>` : ''}</td>
+                    <td><span class="tipo">${inv.tipo_documento || '?'}</span></td>
+                    <td class="amount">${fmt(inv.amount_net)}</td>
+                    <td class="amount">${fmt(inv.amount_vat)}</td>
+                    <td class="amount">${fmt(inv.amount_gross)}</td>
+                    <td>${inv.has_attachment ? '<span class="attach-icon" title="Ha allegato">\uD83D\uDCCE</span>' : ''}</td>
+                </tr>`;
+            });
+            html += `<tr class="totals-row">
+                <td colspan="4"><strong>${count} autofatture</strong> — ${monthLabel}</td>
+                <td class="amount">${fmt(totals.net)}</td>
+                <td class="amount">${fmt(totals.vat)}</td>
+                <td class="amount">${fmt(totals.gross)}</td>
+                <td></td>
+            </tr></tbody></table>`;
+            historyWrap.innerHTML = html;
+        }
+
+        function fmt(n) {
+            if (n == null) return '-';
+            return '\u20AC ' + Number(n).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        // ============ MONTHS SELECTOR ============
+        function getLast5Months() {
+            const now = new Date(); now.setMonth(now.getMonth() - 1);
+            const months = [];
+            for (let i = 0; i < 5; i++) {
+                months.push(`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`);
+                now.setMonth(now.getMonth() - 1);
+            }
+            return months;
+        }
+
+        async function loadMonths() {
+            const allowed = getLast5Months();
+            const prev = monthSelect.value;
+            try {
+                const resp = await fetch('/available-months');
+                const data = await resp.json();
+                if (data.success) {
+                    const filtered = data.months.filter(m => allowed.includes(m.value));
+                    monthSelect.innerHTML = '<option value="">— Seleziona mese —</option>';
+                    allowed.forEach(mv => {
+                        const [y, mm] = mv.split('-');
+                        const found = filtered.find(f => f.value === mv);
+                        const count = found ? found.count : 0;
+                        const label = `${MONTH_NAMES[parseInt(mm)-1]} ${y} (${count})`;
+                        monthSelect.innerHTML += `<option value="${mv}"${count===0?' disabled':''}>${label}</option>`;
+                    });
+                    if (prev && monthSelect.querySelector(`option[value="${prev}"]`)) monthSelect.value = prev;
+                } else {
+                    monthSelect.innerHTML = '<option value="">Nessuna autofattura</option>';
+                }
+            } catch {
+                monthSelect.innerHTML = '<option value="">Errore caricamento</option>';
+            }
+        }
+        loadMonths();
+
+        async function downloadZip() {
+            const month = monthSelect.value;
+            const overlay = document.getElementById('zipOverlay');
+            const bar = document.getElementById('zipProgressBar');
+            const status = document.getElementById('zipStatus');
+            const log = document.getElementById('zipLog');
+            const actions = document.getElementById('zipActions');
+            const title = document.getElementById('zipTitle');
+
+            // Reset modal
+            bar.style.width = '0%';
+            bar.className = 'zip-progress-bar';
+            status.textContent = 'Avvio...';
+            log.innerHTML = '';
+            actions.style.display = 'none';
+            title.textContent = month
+                ? `Scaricamento ${MONTH_NAMES[parseInt(month.split('-')[1])-1]} ${month.split('-')[0]}...`
+                : 'Scaricamento tutte le autofatture...';
+            overlay.classList.add('active');
+
+            function addLog(msg, cls = '') {
+                const el = document.createElement('div');
+                el.className = 'zip-log-entry ' + cls;
+                el.textContent = msg;
+                log.appendChild(el);
+                log.scrollTop = log.scrollHeight;
+            }
+
+            try {
+                // 1. Start the ZIP build job
+                addLog('Avvio generazione ZIP...');
+                const startResp = await fetch('/zip-start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ month: month || null }),
+                });
+                const startData = await startResp.json();
+                if (!startData.success) { throw new Error(startData.error || 'Errore avvio'); }
+                const jobId = startData.job_id;
+
+                // 2. Open SSE stream for progress
+                addLog('Connesso al server, scaricamento in corso...');
+                const evtSource = new EventSource(`/zip-progress/${jobId}`);
+                await new Promise((resolve, reject) => {
+                    evtSource.onmessage = (e) => {
+                        const evt = JSON.parse(e.data);
+                        const d = evt.data;
+                        switch (evt.event) {
+                            case 'status':
+                                status.textContent = d.message;
+                                addLog(d.message);
+                                break;
+                            case 'progress':
+                                status.textContent = d.message;
+                                if (d.total > 0) bar.style.width = Math.round((d.current / d.total) * 100) + '%';
+                                if (d.step === 'urls') addLog(d.message);
+                                break;
+                            case 'done':
+                                bar.style.width = '100%';
+                                bar.classList.add('done');
+                                status.textContent = d.message;
+                                addLog(d.message, 'done');
+                                evtSource.close();
+                                resolve(d);
+                                break;
+                            case 'error':
+                                bar.classList.add('error');
+                                status.textContent = d.message;
+                                addLog(d.message, 'error');
+                                evtSource.close();
+                                reject(new Error(d.message));
+                                break;
+                            case 'keepalive':
+                                break;
+                        }
+                    };
+                    evtSource.onerror = () => {
+                        evtSource.close();
+                        reject(new Error('Connessione SSE persa'));
+                    };
+                });
+
+                // 3. Trigger download
+                addLog('Download del file ZIP...', 'download');
+                window.location.href = `/zip-download/${jobId}`;
+                status.textContent = 'ZIP scaricato!';
+
+            } catch (err) {
+                bar.classList.add('error');
+                status.textContent = `Errore: ${err.message}`;
+                addLog(`Errore: ${err.message}`, 'error');
+            }
+            actions.style.display = 'flex';
+        }
+
+        function closeZipModal() {
+            document.getElementById('zipOverlay').classList.remove('active');
+        }
+
+        // ============ HELPERS ============
+        function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+        function timeNow() { return new Date().toLocaleTimeString('it-IT', { hour:'2-digit', minute:'2-digit', second:'2-digit' }); }
+        function formatTime(iso) { try { return new Date(iso).toLocaleTimeString('it-IT', { hour:'2-digit', minute:'2-digit', second:'2-digit' }); } catch { return ''; } }
+
+        function renderLogs(logs) {
+            return logs.map((l, idx) => {
+                const icon = LOG_ICONS[l.level] || '\u2022';
+                let html = `<div class="log-entry"><span class="log-time">${formatTime(l.time)}</span><span class="log-icon">${icon}</span><span class="log-msg ${l.level}">${esc(l.message)}</span></div>`;
+                if (l.level === 'curl' && l.data && l.data.curl) {
+                    const cid = 'curl-' + Date.now() + '-' + idx;
+                    html += `<div class="curl-block" id="${cid}">${esc(l.data.curl)}<button class="curl-copy-btn" onclick="copyCurl('${cid}',this)">Copia</button></div>`;
+                } else if (l.data) {
+                    html += `<div class="log-data">${esc(JSON.stringify(l.data))}</div>`;
+                }
+                return html;
+            }).join('');
+        }
+
+        function copyCurl(id, btn) {
+            const b = document.getElementById(id); if (!b) return;
+            navigator.clipboard.writeText(b.childNodes[0].textContent.trim()).then(() => {
+                btn.textContent = 'Copiato!'; btn.classList.add('copied');
+                setTimeout(() => { btn.textContent = 'Copia'; btn.classList.remove('copied'); }, 2000);
+            });
+        }
+
+        function togglePanel(id, btn, label) {
+            const el = document.getElementById(id); if (!el) return;
+            if (el.classList.contains('json-preview')) { el.classList.toggle('open'); btn.textContent = el.classList.contains('open') ? `Nascondi ${label}` : `Mostra ${label}`; }
+            else { const h = el.classList.contains('collapsed'); el.classList.toggle('collapsed'); btn.textContent = h ? `Nascondi ${label}` : `Mostra ${label}`; }
+        }
+    </script>
+</body>
+</html>
