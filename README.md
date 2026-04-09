@@ -110,4 +110,4 @@ La conversione valuta utilizza i tassi di cambio ufficiali della **Banca d'Itali
 
 ## License
 
-Private — Flixdoo
+[MIT](LICENSE)
