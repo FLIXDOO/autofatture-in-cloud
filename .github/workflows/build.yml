@@ -1,0 +1,77 @@
+name: Build macOS App
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip setuptools
+          pip install -r requirements.txt
+          # Fix charset_normalizer mypyc issue with py2app
+          pip install --force-reinstall --no-binary charset_normalizer charset_normalizer
+
+      - name: Build app with py2app
+        run: python setup.py py2app
+
+      - name: Create DMG
+        run: |
+          # Create a temporary directory for DMG contents
+          mkdir -p dmg_contents
+          cp -R dist/Autofatture.app dmg_contents/
+          # Create a symlink to /Applications for drag-install
+          ln -s /Applications dmg_contents/Applications
+          # Build DMG
+          hdiutil create -volname "Autofatture" \
+            -srcfolder dmg_contents \
+            -ov -format UDZO \
+            Autofatture.dmg
+
+      - name: Get version and date
+        id: meta
+        run: |
+          VERSION=$(python -c "import ast; f=open('setup.py').read(); t=ast.parse(f); [print(kw.value.s) for node in ast.walk(t) for kw in getattr(node,'keywords',[]) if hasattr(kw.value,'s') and kw.arg=='CFBundleShortVersionString']" 2>/dev/null || echo "1.0.0")
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "date=$(date +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}-$(date +%Y%m%d-%H%M)" >> "$GITHUB_OUTPUT"
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Autofatture ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.date }})
+          body: |
+            ## Autofatture — macOS App
+
+            Build automatico da `${{ github.sha }}`.
+
+            ### Download
+            Scarica **Autofatture.dmg**, aprilo e trascina l'app in Applicazioni.
+
+            Al primo avvio configura le API key dalle impostazioni.
+          files: Autofatture.dmg
+          draft: false
+          prerelease: false
+
+      - name: Upload artifact (backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Autofatture-macOS
+          path: Autofatture.dmg
+          retention-days: 30
