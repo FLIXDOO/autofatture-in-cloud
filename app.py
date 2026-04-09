@@ -15,7 +15,7 @@ import requests
 from flask import Flask, Response, jsonify, render_template, request, send_file
 from openai import OpenAI
 
-from config import load_config, save_config, is_configured
+from config import load_config, save_config, is_configured, DEFAULT_MODEL
 
 # Resolve base directory: inside .app bundle or normal project folder
 if getattr(sys, "frozen", False):
@@ -63,13 +63,24 @@ def get_fic_base_url() -> str:
     return f"https://api-v2.fattureincloud.it/c/{account_id}"
 
 
+def get_model() -> str:
+    return _get_config().get("model", DEFAULT_MODEL)
+
+
+def get_prompt() -> str:
+    custom = _get_config().get("prompt", "").strip()
+    if custom:
+        return custom
+    return _DEFAULT_PROMPT
+
+
 def mask_key(key: str) -> str:
     if not key or len(key) < 10:
         return "****" if key else ""
     return key[:4] + "*" * (len(key) - 8) + key[-4:]
 
 
-PROMPT = open(os.path.join(BASE_DIR, "prompt.md"), "r", encoding="utf-8").read()
+_DEFAULT_PROMPT = open(os.path.join(BASE_DIR, "prompt.md"), "r", encoding="utf-8").read()
 
 # In-memory store for upload jobs: job_id -> { status, logs[], result }
 jobs = {}
@@ -169,8 +180,12 @@ CONVERT_TOOL = {
 def generate_autofattura_json(extracted_text: str, job_id: str) -> dict | None:
     job_log(job_id, "Invio testo a Gemini AI...", "ai")
 
+    model = get_model()
+    prompt = get_prompt()
+    job_log(job_id, f"Modello: {model}", "ai")
+
     messages = [
-        {"role": "system", "content": PROMPT},
+        {"role": "system", "content": prompt},
         {"role": "user", "content": extracted_text},
     ]
 
@@ -181,7 +196,7 @@ def generate_autofattura_json(extracted_text: str, job_id: str) -> dict | None:
         job_log(job_id, f"Chiamata AI #{iteration + 1} (tool_choice={current_tool_choice})", "ai")
         try:
             response = get_gemini_client().chat.completions.create(
-                model="gemini-2.5-pro",
+                model=model,
                 messages=messages,
                 temperature=0.2,
                 top_p=0.1,
@@ -569,6 +584,9 @@ def get_settings():
         gemini_api_key=mask_key(cfg.get("gemini_api_key", "")),
         fic_api_key=mask_key(cfg.get("fic_api_key", "")),
         fic_account_id=cfg.get("fic_account_id", ""),
+        model=cfg.get("model", DEFAULT_MODEL),
+        prompt=cfg.get("prompt", ""),
+        default_prompt=_DEFAULT_PROMPT,
     )
 
 
@@ -576,10 +594,12 @@ def get_settings():
 def post_settings():
     data = request.json or {}
     current = load_config() or {}
-    for key in ("gemini_api_key", "fic_api_key", "fic_account_id"):
-        val = data.get(key, "").strip()
-        if val:
-            current[key] = val
+    for key in ("gemini_api_key", "fic_api_key", "fic_account_id", "model", "prompt"):
+        val = data.get(key)
+        if val is not None:
+            val_s = val.strip() if isinstance(val, str) else val
+            if val_s or key in ("prompt",):  # prompt can be empty (= use default)
+                current[key] = val_s
     save_config(current)
     _clear_config_cache()
     return jsonify(success=True)

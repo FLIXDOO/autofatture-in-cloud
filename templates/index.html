@@ -146,12 +146,27 @@
             display: block; font-size: 0.82rem; font-weight: 600;
             color: #555; margin-bottom: 0.3rem;
         }
-        .settings-field input {
+        .settings-field input, .settings-field textarea, .settings-field select {
             width: 100%; padding: 0.55rem 0.7rem; border: 1px solid #ccc;
             border-radius: 6px; font-size: 0.88rem; font-family: inherit;
         }
-        .settings-field input:focus { border-color: #4a90d9; outline: none; }
+        .settings-field input:focus, .settings-field textarea:focus, .settings-field select:focus { border-color: #4a90d9; outline: none; }
+        .settings-field textarea {
+            min-height: 120px; resize: vertical;
+            font-family: "SF Mono", "Fira Code", monospace; font-size: 0.78rem; line-height: 1.5;
+        }
         .settings-field .hint { font-size: 0.72rem; color: #999; margin-top: 0.2rem; }
+        .settings-field .prompt-actions { display: flex; gap: 0.4rem; margin-top: 0.3rem; }
+        .settings-tabs { display: flex; gap: 0; margin-bottom: 1.2rem; border-bottom: 2px solid #e0e0e0; }
+        .settings-tab {
+            padding: 0.5rem 1rem; font-size: 0.85rem; cursor: pointer; border: none;
+            background: none; font-family: inherit; color: #888; border-bottom: 2px solid transparent;
+            margin-bottom: -2px; transition: all 0.15s;
+        }
+        .settings-tab.active { color: #4a90d9; border-bottom-color: #4a90d9; font-weight: 600; }
+        .settings-tab:hover { color: #333; }
+        .settings-tab-content { display: none; }
+        .settings-tab-content.active { display: block; }
         .settings-actions { display: flex; gap: 0.6rem; justify-content: flex-end; margin-top: 1.2rem; }
         .settings-error { color: #c62828; font-size: 0.82rem; margin-top: 0.5rem; }
         .gear-btn {
@@ -290,22 +305,43 @@
 
     <!-- Settings modal -->
     <div class="settings-overlay" id="settingsOverlay">
-        <div class="settings-modal">
+        <div class="settings-modal" style="width:560px;">
             <h3>Impostazioni</h3>
-            <div class="settings-field">
-                <label>Gemini API Key</label>
-                <input type="password" id="cfgGemini" autocomplete="off">
-                <div class="hint" id="cfgGeminiHint"></div>
+            <div class="settings-tabs">
+                <button class="settings-tab active" onclick="switchSettingsTab('api')">API Keys</button>
+                <button class="settings-tab" onclick="switchSettingsTab('ai')">Modello &amp; Prompt</button>
             </div>
-            <div class="settings-field">
-                <label>Fatture in Cloud API Key</label>
-                <input type="password" id="cfgFic" autocomplete="off">
-                <div class="hint" id="cfgFicHint"></div>
+            <div class="settings-tab-content active" id="settingsTabApi">
+                <div class="settings-field">
+                    <label>Gemini API Key</label>
+                    <input type="password" id="cfgGemini" autocomplete="off">
+                    <div class="hint" id="cfgGeminiHint"></div>
+                </div>
+                <div class="settings-field">
+                    <label>Fatture in Cloud API Key</label>
+                    <input type="password" id="cfgFic" autocomplete="off">
+                    <div class="hint" id="cfgFicHint"></div>
+                </div>
+                <div class="settings-field">
+                    <label>Fatture in Cloud Account ID</label>
+                    <input type="text" id="cfgAccount" autocomplete="off">
+                    <div class="hint" id="cfgAccountHint"></div>
+                </div>
             </div>
-            <div class="settings-field">
-                <label>Fatture in Cloud Account ID</label>
-                <input type="text" id="cfgAccount" autocomplete="off">
-                <div class="hint" id="cfgAccountHint"></div>
+            <div class="settings-tab-content" id="settingsTabAi">
+                <div class="settings-field">
+                    <label>Modello AI</label>
+                    <input type="text" id="cfgModel" placeholder="gemini-2.5-pro">
+                    <div class="hint">Nome del modello Gemini (es. gemini-2.5-pro, gemini-2.5-flash, gemini-2.0-flash)</div>
+                </div>
+                <div class="settings-field">
+                    <label>Prompt di sistema</label>
+                    <textarea id="cfgPrompt" placeholder="Lascia vuoto per usare il prompt predefinito..."></textarea>
+                    <div class="prompt-actions">
+                        <button class="btn btn-secondary btn-sm" onclick="loadDefaultPrompt()">Carica prompt predefinito</button>
+                        <button class="btn btn-secondary btn-sm" onclick="document.getElementById('cfgPrompt').value=''">Svuota (usa default)</button>
+                    </div>
+                </div>
             </div>
             <div class="settings-error" id="settingsError"></div>
             <div class="settings-actions">
@@ -354,6 +390,21 @@
         }
         checkConfig();
 
+        let _defaultPrompt = '';
+
+        function switchSettingsTab(tab) {
+            document.querySelectorAll('.settings-tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.settings-tab-content').forEach(t => t.classList.remove('active'));
+            document.querySelector(`.settings-tab[onclick*="${tab}"]`).classList.add('active');
+            document.getElementById(tab === 'api' ? 'settingsTabApi' : 'settingsTabAi').classList.add('active');
+        }
+
+        function loadDefaultPrompt() {
+            if (_defaultPrompt) {
+                document.getElementById('cfgPrompt').value = _defaultPrompt;
+            }
+        }
+
         async function openSettings() {
             const overlay = document.getElementById('settingsOverlay');
             const cancelBtn = document.getElementById('settingsCancelBtn');
@@ -362,7 +413,11 @@
             document.getElementById('cfgGemini').value = '';
             document.getElementById('cfgFic').value = '';
             document.getElementById('cfgAccount').value = '';
+            document.getElementById('cfgModel').value = '';
+            document.getElementById('cfgPrompt').value = '';
             cancelBtn.style.display = _isFirstSetup ? 'none' : '';
+            // Reset to first tab
+            switchSettingsTab('api');
 
             // Load current values as hints
             try {
@@ -375,6 +430,12 @@
                 if (data.fic_account_id && !data.fic_account_id.includes('*')) {
                     document.getElementById('cfgAccount').value = data.fic_account_id;
                 }
+                // Model & prompt
+                document.getElementById('cfgModel').value = data.model || '';
+                if (data.prompt) {
+                    document.getElementById('cfgPrompt').value = data.prompt;
+                }
+                _defaultPrompt = data.default_prompt || '';
             } catch {}
             overlay.classList.add('active');
         }
@@ -388,15 +449,13 @@
             const gemini = document.getElementById('cfgGemini').value.trim();
             const fic = document.getElementById('cfgFic').value.trim();
             const account = document.getElementById('cfgAccount').value.trim();
+            const model = document.getElementById('cfgModel').value.trim();
+            const prompt = document.getElementById('cfgPrompt').value;
             const errEl = document.getElementById('settingsError');
 
-            // On first setup, all fields required. On edit, only filled fields are updated.
+            // On first setup, API fields required. On edit, only filled fields are updated.
             if (_isFirstSetup && (!gemini || !fic || !account)) {
-                errEl.textContent = 'Tutti i campi sono obbligatori per la prima configurazione.';
-                return;
-            }
-            if (!gemini && !fic && !account) {
-                errEl.textContent = 'Inserisci almeno un valore da aggiornare.';
+                errEl.textContent = 'Tutti i campi API sono obbligatori per la prima configurazione.';
                 return;
             }
 
@@ -404,6 +463,14 @@
             if (gemini) body.gemini_api_key = gemini;
             if (fic) body.fic_api_key = fic;
             if (account) body.fic_account_id = account;
+            if (model) body.model = model;
+            // Always send prompt (empty = use default)
+            body.prompt = prompt;
+
+            if (!gemini && !fic && !account && !model && !prompt && !_isFirstSetup) {
+                errEl.textContent = 'Inserisci almeno un valore da aggiornare.';
+                return;
+            }
 
             try {
                 const resp = await fetch('/settings', {
@@ -699,8 +766,41 @@
 
                 // 3. Trigger download
                 addLog('Download del file ZIP...', 'download');
-                window.location.href = `/zip-download/${jobId}`;
-                status.textContent = 'ZIP scaricato!';
+
+                // PyWebView doesn't support navigation-based downloads,
+                // so we fetch the blob and use the native save dialog.
+                if (window.pywebview && window.pywebview.api) {
+                    const resp = await fetch(`/zip-download/${jobId}`);
+                    if (!resp.ok) throw new Error('Errore download ZIP');
+                    const blob = await resp.blob();
+                    // Read filename from Content-Disposition header
+                    const cd = resp.headers.get('Content-Disposition') || '';
+                    const fnMatch = cd.match(/filename=([^;]+)/);
+                    const fname = fnMatch ? fnMatch[1].replace(/"/g, '') : `autofatture_${month || 'tutte'}.zip`;
+                    // Convert to base64 in chunks (spread operator crashes on large arrays)
+                    const buf = await blob.arrayBuffer();
+                    const bytes = new Uint8Array(buf);
+                    let binary = '';
+                    const chunkSize = 8192;
+                    for (let i = 0; i < bytes.length; i += chunkSize) {
+                        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+                    }
+                    const b64 = btoa(binary);
+                    status.textContent = 'Salvataggio file...';
+                    const result = await window.pywebview.api.save_file(b64, fname);
+                    if (result.startsWith('ok:')) {
+                        status.textContent = `ZIP salvato in ${result.slice(3)}`;
+                        addLog(`Salvato: ${result.slice(3)}`, 'done');
+                    } else if (result === 'cancelled') {
+                        status.textContent = 'Salvataggio annullato';
+                    } else {
+                        throw new Error(result);
+                    }
+                } else {
+                    // Normal browser: use navigation
+                    window.location.href = `/zip-download/${jobId}`;
+                    status.textContent = 'ZIP scaricato!';
+                }
 
             } catch (err) {
                 bar.classList.add('error');

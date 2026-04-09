@@ -6,6 +6,7 @@ import os
 import platform
 
 REQUIRED_KEYS = ("gemini_api_key", "fic_api_key", "fic_account_id")
+DEFAULT_MODEL = "gemini-2.5-pro"
 
 
 def get_config_dir() -> str:
