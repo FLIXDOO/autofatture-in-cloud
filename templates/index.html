@@ -130,6 +130,36 @@
         .zip-log-entry.download { color: #fab387; }
         .zip-actions { margin-top: 1rem; display: flex; gap: 0.6rem; justify-content: flex-end; }
 
+        /* Settings modal */
+        .settings-overlay {
+            display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.45);
+            z-index: 200; align-items: center; justify-content: center;
+        }
+        .settings-overlay.active { display: flex; }
+        .settings-modal {
+            background: #fff; border-radius: 12px; padding: 1.8rem 2rem; width: 480px;
+            max-width: 90vw; box-shadow: 0 8px 30px rgba(0,0,0,0.15);
+        }
+        .settings-modal h3 { margin-bottom: 1.2rem; font-size: 1.15rem; }
+        .settings-field { margin-bottom: 1rem; }
+        .settings-field label {
+            display: block; font-size: 0.82rem; font-weight: 600;
+            color: #555; margin-bottom: 0.3rem;
+        }
+        .settings-field input {
+            width: 100%; padding: 0.55rem 0.7rem; border: 1px solid #ccc;
+            border-radius: 6px; font-size: 0.88rem; font-family: inherit;
+        }
+        .settings-field input:focus { border-color: #4a90d9; outline: none; }
+        .settings-field .hint { font-size: 0.72rem; color: #999; margin-top: 0.2rem; }
+        .settings-actions { display: flex; gap: 0.6rem; justify-content: flex-end; margin-top: 1.2rem; }
+        .settings-error { color: #c62828; font-size: 0.82rem; margin-top: 0.5rem; }
+        .gear-btn {
+            background: none; border: none; font-size: 1.3rem; cursor: pointer;
+            padding: 0.2rem; opacity: 0.5; transition: opacity 0.2s;
+        }
+        .gear-btn:hover { opacity: 1; }
+
         /* History table */
         .history-wrap { margin-top: 0.5rem; }
         .history-table {
@@ -216,7 +246,10 @@
 </head>
 <body>
     <div class="container">
-        <h1>Autofatture</h1>
+        <div style="display:flex;align-items:center;gap:0.6rem;">
+            <h1>Autofatture</h1>
+            <button class="gear-btn" onclick="openSettings()" title="Impostazioni">&#9881;</button>
+        </div>
         <p class="subtitle">Trascina una o piu fatture PDF per generare le autofatture</p>
 
         <div class="drop-zone" id="dropZone">
@@ -255,6 +288,33 @@
         </div>
     </div>
 
+    <!-- Settings modal -->
+    <div class="settings-overlay" id="settingsOverlay">
+        <div class="settings-modal">
+            <h3>Impostazioni</h3>
+            <div class="settings-field">
+                <label>Gemini API Key</label>
+                <input type="password" id="cfgGemini" autocomplete="off">
+                <div class="hint" id="cfgGeminiHint"></div>
+            </div>
+            <div class="settings-field">
+                <label>Fatture in Cloud API Key</label>
+                <input type="password" id="cfgFic" autocomplete="off">
+                <div class="hint" id="cfgFicHint"></div>
+            </div>
+            <div class="settings-field">
+                <label>Fatture in Cloud Account ID</label>
+                <input type="text" id="cfgAccount" autocomplete="off">
+                <div class="hint" id="cfgAccountHint"></div>
+            </div>
+            <div class="settings-error" id="settingsError"></div>
+            <div class="settings-actions">
+                <button class="btn btn-secondary btn-sm" id="settingsCancelBtn" onclick="closeSettings()">Annulla</button>
+                <button class="btn btn-primary btn-sm" onclick="saveSettings()">Salva</button>
+            </div>
+        </div>
+    </div>
+
     <!-- ZIP progress modal -->
     <div class="zip-overlay" id="zipOverlay">
         <div class="zip-modal">
@@ -278,6 +338,90 @@
         const monthSelect = document.getElementById('monthSelect');
 
         const LOG_ICONS = { info:'\u2139\uFE0F', success:'\u2705', warn:'\u26A0\uFE0F', error:'\u274C', tool:'\uD83D\uDD27', ai:'\uD83E\uDD16', curl:'\uD83D\uDCCB' };
+
+        // ============ SETTINGS ============
+        let _isFirstSetup = false;
+
+        async function checkConfig() {
+            try {
+                const resp = await fetch('/settings');
+                const data = await resp.json();
+                if (!data.configured) {
+                    _isFirstSetup = true;
+                    openSettings();
+                }
+            } catch {}
+        }
+        checkConfig();
+
+        async function openSettings() {
+            const overlay = document.getElementById('settingsOverlay');
+            const cancelBtn = document.getElementById('settingsCancelBtn');
+            document.getElementById('settingsError').textContent = '';
+            // Clear inputs
+            document.getElementById('cfgGemini').value = '';
+            document.getElementById('cfgFic').value = '';
+            document.getElementById('cfgAccount').value = '';
+            cancelBtn.style.display = _isFirstSetup ? 'none' : '';
+
+            // Load current values as hints
+            try {
+                const resp = await fetch('/settings');
+                const data = await resp.json();
+                document.getElementById('cfgGeminiHint').textContent = data.gemini_api_key ? `Attuale: ${data.gemini_api_key}` : '';
+                document.getElementById('cfgFicHint').textContent = data.fic_api_key ? `Attuale: ${data.fic_api_key}` : '';
+                document.getElementById('cfgAccountHint').textContent = data.fic_account_id ? `Attuale: ${data.fic_account_id}` : '';
+                // Pre-fill account ID since it's not secret
+                if (data.fic_account_id && !data.fic_account_id.includes('*')) {
+                    document.getElementById('cfgAccount').value = data.fic_account_id;
+                }
+            } catch {}
+            overlay.classList.add('active');
+        }
+
+        function closeSettings() {
+            document.getElementById('settingsOverlay').classList.remove('active');
+            _isFirstSetup = false;
+        }
+
+        async function saveSettings() {
+            const gemini = document.getElementById('cfgGemini').value.trim();
+            const fic = document.getElementById('cfgFic').value.trim();
+            const account = document.getElementById('cfgAccount').value.trim();
+            const errEl = document.getElementById('settingsError');
+
+            // On first setup, all fields required. On edit, only filled fields are updated.
+            if (_isFirstSetup && (!gemini || !fic || !account)) {
+                errEl.textContent = 'Tutti i campi sono obbligatori per la prima configurazione.';
+                return;
+            }
+            if (!gemini && !fic && !account) {
+                errEl.textContent = 'Inserisci almeno un valore da aggiornare.';
+                return;
+            }
+
+            const body = {};
+            if (gemini) body.gemini_api_key = gemini;
+            if (fic) body.fic_api_key = fic;
+            if (account) body.fic_account_id = account;
+
+            try {
+                const resp = await fetch('/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                const data = await resp.json();
+                if (data.success) {
+                    closeSettings();
+                    loadMonths();
+                } else {
+                    errEl.textContent = data.error || 'Errore nel salvataggio.';
+                }
+            } catch (err) {
+                errEl.textContent = `Errore: ${err.message}`;
+            }
+        }
         const MONTH_NAMES = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
 
         // ============ QUEUE SYSTEM ============

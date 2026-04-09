@@ -6,7 +6,7 @@ from setuptools import setup
 
 APP = ["run.py"]
 DATA_FILES = [
-    ("", ["prompt.md", ".env"]),
+    ("", ["prompt.md"]),
     ("templates", ["templates/index.html"]),
 ]
 OPTIONS = {
@@ -24,7 +24,6 @@ OPTIONS = {
         "pdfplumber", "pdfminer",
         "openai", "httpx", "httpcore", "anyio", "sniffio", "h11",
         "requests", "urllib3", "certifi", "charset_normalizer", "idna",
-        "dotenv",
         "webview",
         "pydantic", "pydantic_core", "annotated_types", "typing_extensions",
         "pypdfium2",

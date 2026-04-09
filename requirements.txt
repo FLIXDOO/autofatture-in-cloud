@@ -2,6 +2,6 @@ flask
 pdfplumber
 openai
 requests
-python-dotenv
+# python-dotenv not needed - config stored in Application Support
 pywebview
 py2app

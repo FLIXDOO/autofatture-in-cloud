@@ -2,6 +2,7 @@ import io
 import json
 import os
 import queue
+import sys
 import threading
 import time
 import uuid
@@ -11,20 +12,16 @@ from urllib.parse import unquote, urlparse
 
 import pdfplumber
 import requests
-from dotenv import load_dotenv
 from flask import Flask, Response, jsonify, render_template, request, send_file
 from openai import OpenAI
 
-import sys
+from config import load_config, save_config, is_configured
 
 # Resolve base directory: inside .app bundle or normal project folder
 if getattr(sys, "frozen", False):
-    # py2app bundles put resources in Contents/Resources
     BASE_DIR = os.environ.get("RESOURCEPATH", os.path.dirname(os.path.abspath(sys.executable)))
 else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
-load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 app = Flask(
     __name__,
@@ -33,15 +30,44 @@ app = Flask(
 )
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50MB max upload
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-FIC_API_KEY = os.getenv("FIC_API_KEY")
-FIC_ACCOUNT_ID = os.getenv("FIC_ACCOUNT_ID")
-FIC_BASE_URL = f"https://api-v2.fattureincloud.it/c/{FIC_ACCOUNT_ID}"
 
-gemini_client = OpenAI(
-    api_key=GEMINI_API_KEY,
-    base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-)
+# --- Lazy configuration (loaded from Application Support) ---
+
+_config_cache = {}
+
+
+def _get_config() -> dict:
+    if not _config_cache:
+        cfg = load_config() or {}
+        _config_cache.update(cfg)
+    return _config_cache
+
+
+def _clear_config_cache():
+    _config_cache.clear()
+
+
+def get_gemini_client() -> OpenAI:
+    return OpenAI(
+        api_key=_get_config().get("gemini_api_key", ""),
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+    )
+
+
+def get_fic_api_key() -> str:
+    return _get_config().get("fic_api_key", "")
+
+
+def get_fic_base_url() -> str:
+    account_id = _get_config().get("fic_account_id", "")
+    return f"https://api-v2.fattureincloud.it/c/{account_id}"
+
+
+def mask_key(key: str) -> str:
+    if not key or len(key) < 10:
+        return "****" if key else ""
+    return key[:4] + "*" * (len(key) - 8) + key[-4:]
+
 
 PROMPT = open(os.path.join(BASE_DIR, "prompt.md"), "r", encoding="utf-8").read()
 
@@ -154,7 +180,7 @@ def generate_autofattura_json(extracted_text: str, job_id: str) -> dict | None:
     for iteration in range(max_iterations):
         job_log(job_id, f"Chiamata AI #{iteration + 1} (tool_choice={current_tool_choice})", "ai")
         try:
-            response = gemini_client.chat.completions.create(
+            response = get_gemini_client().chat.completions.create(
                 model="gemini-2.5-pro",
                 messages=messages,
                 temperature=0.2,
@@ -213,14 +239,14 @@ def generate_autofattura_json(extracted_text: str, job_id: str) -> dict | None:
 # --- Fatture in Cloud API ---
 
 def fic_headers():
-    return {"Authorization": f"Bearer {FIC_API_KEY}"}
+    return {"Authorization": f"Bearer {get_fic_api_key()}"}
 
 
 def build_curl(method: str, url: str, json_body: dict | None = None) -> str:
     """Generate a copy-pasteable cURL command with auth headers."""
     parts = [f"curl -X {method}"]
     parts.append(f"  '{url}'")
-    parts.append(f"  -H 'Authorization: Bearer {FIC_API_KEY}'")
+    parts.append(f"  -H 'Authorization: Bearer {get_fic_api_key()}'")
     if json_body is not None:
         parts.append("  -H 'Content-Type: application/json'")
         body_str = json.dumps(json_body, ensure_ascii=False)
@@ -229,7 +255,7 @@ def build_curl(method: str, url: str, json_body: dict | None = None) -> str:
 
 
 def fic_create_invoice(autofattura: dict, job_id: str) -> tuple[str | None, str | None, str | None]:
-    url = f"{FIC_BASE_URL}/issued_documents"
+    url = f"{get_fic_base_url()}/issued_documents"
     job_log(job_id, "Creazione autofattura su Fatture in Cloud...")
     job_log(job_id, f"cURL POST (crea fattura)", "curl",
             data={"curl": build_curl("POST", url, autofattura)})
@@ -247,7 +273,7 @@ def fic_create_invoice(autofattura: dict, job_id: str) -> tuple[str | None, str 
     job_log(job_id, f"Fattura creata! ID: {inv_id}, Num: {numeration}, Data: {receipt_date}", "success")
 
     # Log useful cURLs for editing this invoice
-    edit_url = f"{FIC_BASE_URL}/issued_documents/{inv_id}"
+    edit_url = f"{get_fic_base_url()}/issued_documents/{inv_id}"
     job_log(job_id, "cURL GET (leggi fattura)", "curl",
             data={"curl": build_curl("GET", edit_url)})
     job_log(job_id, "cURL PUT (modifica fattura)", "curl",
@@ -264,7 +290,7 @@ def fic_attach_pdf(invoice_id: str, numeration: str, pdf_bytes: bytes, filename:
 
     # Step 1: Upload attachment
     resp = requests.post(
-        f"{FIC_BASE_URL}/issued_documents/attachment",
+        f"{get_fic_base_url()}/issued_documents/attachment",
         files={"attachment": (attach_name, pdf_bytes, "application/pdf")},
         data={"filename": attach_name},
         headers=fic_headers(),
@@ -280,7 +306,7 @@ def fic_attach_pdf(invoice_id: str, numeration: str, pdf_bytes: bytes, filename:
 
     # Step 2: Get current invoice
     resp2 = requests.get(
-        f"{FIC_BASE_URL}/issued_documents/{invoice_id}",
+        f"{get_fic_base_url()}/issued_documents/{invoice_id}",
         headers=fic_headers(),
     )
     if not resp2.ok:
@@ -291,7 +317,7 @@ def fic_attach_pdf(invoice_id: str, numeration: str, pdf_bytes: bytes, filename:
 
     # Step 3: Update invoice with attachment
     resp3 = requests.put(
-        f"{FIC_BASE_URL}/issued_documents/{invoice_id}",
+        f"{get_fic_base_url()}/issued_documents/{invoice_id}",
         json=invoice_data,
         headers={**fic_headers(), "Content-Type": "application/json"},
     )
@@ -307,7 +333,7 @@ def fic_list_self_invoices() -> list[dict]:
     page = 1
     while True:
         resp = requests.get(
-            f"{FIC_BASE_URL}/issued_documents",
+            f"{get_fic_base_url()}/issued_documents",
             params={"type": "self_supplier_invoice", "per_page": 50, "page": page},
             headers=fic_headers(),
         )
@@ -328,7 +354,7 @@ def fic_list_self_invoices() -> list[dict]:
 def fic_get_document_urls(invoice_id: str) -> dict:
     """Get fresh download URLs (url + attachment_url) for a specific invoice."""
     resp = requests.get(
-        f"{FIC_BASE_URL}/issued_documents/{invoice_id}",
+        f"{get_fic_base_url()}/issued_documents/{invoice_id}",
         params={"fields": "url,attachment_url"},
         headers=fic_headers(),
     )
@@ -533,6 +559,30 @@ def process_job(job_id: str, pdf_bytes: bytes, filename: str):
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/settings")
+def get_settings():
+    cfg = load_config() or {}
+    return jsonify(
+        configured=is_configured(),
+        gemini_api_key=mask_key(cfg.get("gemini_api_key", "")),
+        fic_api_key=mask_key(cfg.get("fic_api_key", "")),
+        fic_account_id=cfg.get("fic_account_id", ""),
+    )
+
+
+@app.route("/settings", methods=["POST"])
+def post_settings():
+    data = request.json or {}
+    current = load_config() or {}
+    for key in ("gemini_api_key", "fic_api_key", "fic_account_id"):
+        val = data.get(key, "").strip()
+        if val:
+            current[key] = val
+    save_config(current)
+    _clear_config_cache()
+    return jsonify(success=True)
 
 
 @app.route("/upload", methods=["POST"])
